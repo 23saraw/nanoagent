@@ -11,7 +11,6 @@ MCP over stdio is JSON-RPC 2.0, one message per line: answers initialize, tools/
 ignores notifications (messages with no id). Every log line goes to stderr; stdout carries only protocol messages.
 """
 
-import argparse
 import ast
 import base64
 import csv
@@ -904,19 +903,17 @@ def lazy_tools(tools):
 
 
 def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--mode", choices=["eager", "lazy"], required=True)
-    parser.add_argument("--n", type=int, required=True)
-    options = parser.parse_args()
-    if not 1 <= options.n <= len(CATALOG):
-        parser.error(f"--n must be between 1 and {len(CATALOG)}")
-    tools = CATALOG[: options.n]
+    args = sys.argv[1:]
+    if len(args) != 4 or args[0] != "--mode" or args[1] not in ("eager", "lazy") or args[2] != "--n" or not args[3].isdigit() or not 1 <= int(args[3]) <= len(CATALOG):
+        sys.exit(f"usage: tool_server.py --mode eager|lazy --n <1 to {len(CATALOG)}>, not {' '.join(args)!r}")
+    mode, n = args[1], int(args[3])
+    tools = CATALOG[:n]
     by_name = {entry[0]: entry for entry in tools}
     loaded = set()
 
     def call(params):
         name, arguments = params.get("name"), params.get("arguments") or {}
-        if options.mode == "eager":
+        if mode == "eager":
             if name not in by_name:
                 raise ValueError(f"no tool {name!r}")
             return run_tool(by_name[name], arguments)
@@ -942,7 +939,7 @@ def main():
         if method == "ping":
             return {}
         if method == "tools/list":
-            return {"tools": [schema_of(e) for e in tools] if options.mode == "eager" else lazy_tools(tools)}
+            return {"tools": [schema_of(e) for e in tools] if mode == "eager" else lazy_tools(tools)}
         if method == "tools/call":
             try:
                 text, failed = call(params), False
