@@ -3,11 +3,39 @@
 %   cd reports/sw122 && latexmk -pdf report.tex               (writes report.pdf)
 % Every number in the text is a macro from numbers.tex: never type one by hand.
 \documentclass[11pt]{article}
-\usepackage[margin=1in]{geometry}
+\usepackage[margin=1in,headheight=14pt]{geometry}
 \usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\linespread{1.05}
 \usepackage{booktabs}
 \usepackage{graphicx}
-\usepackage{hyperref}
+\usepackage{float}
+\usepackage{xcolor}
+\usepackage{framed}
+\definecolor{accent}{HTML}{1F4E79}
+\definecolor{shadecolor}{HTML}{F2F5F9}
+\usepackage[colorlinks,linkcolor=accent,urlcolor=accent,pdftitle={Lazy Tool Loading},pdfauthor={sw122, csp8}]{hyperref}
+% Paragraphs set apart by space, not indented.
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{0.55em plus 0.2em}
+\makeatletter
+% Section and paragraph headings in the accent colour, a section with a thin rule under it.
+\renewcommand{\section}{\@ifstar\reportsection\reportsection}
+\newcommand{\reportsection}[1]{\par\addvspace{1.4em plus 0.4em}{\noindent\Large\sffamily\bfseries\color{accent}#1\par}\nobreak\vspace{0.1em}
+  {\noindent\color{accent!35}\rule{\linewidth}{0.6pt}\par}\nobreak\vspace{0.1em}\@afterheading}
+\renewcommand{\paragraph}{\@startsection{paragraph}{4}{\z@}{1.2ex plus 0.4ex}{-0.8em}{\normalfont\normalsize\sffamily\bfseries\color{accent}}}
+% Captions: the label in bold, small, left-aligned.
+\setlength{\abovecaptionskip}{4pt}
+\setlength{\belowcaptionskip}{4pt}
+\long\def\@makecaption#1#2{\vskip\abovecaptionskip{\small\textbf{\color{accent}#1.}\ #2\par}\vskip\belowcaptionskip}
+\renewcommand{\thetable}{\arabic{table}}
+% The running header: the short title and the NetIDs, the page number at the foot.
+\def\ps@report{\def\@oddhead{\small\color{gray}\textsf{Lazy Tool Loading}\hfill sw122, csp8}\let\@evenhead\@oddhead
+  \def\@oddfoot{\hfil\small\thepage\hfil}\let\@evenfoot\@oddfoot}
+\makeatother
+\pagestyle{report}
+% A shaded box for command lines, without the extra space verbatim leaves inside it.
+\newenvironment{command}{\setlength{\parskip}{0pt}\begin{shaded}\vspace{-0.9\baselineskip}}{\vspace{-0.9\baselineskip}\end{shaded}}
 % A boxed note for what is still to write; every one is removed before submission.
 \newcommand{\todo}[2][]{\par\noindent\fbox{\parbox{\dimexpr\linewidth-2\fboxsep-2\fboxrule}{\textbf{TODO:} #2}}\par}
 \input{numbers.tex}
@@ -19,20 +47,24 @@
 % The same on gpt-oss-120b: \go{Claude}{Accuracy}.
 \newcommand{\go}[2]{\csname #1GptOssOneTwoZeroB#2\endcsname}
 
-\title{Lazy Tool Loading: Offering an Agent a Tool Catalog Without Paying for Its Schemas}
-\author{NetIDs: sw122, csp8}
-\date{}
-
 \begin{document}
 \sloppy
-\maketitle
+\thispagestyle{plain}
+\begin{center}
+  {\color{accent}\rule{\linewidth}{1.2pt}}\par\vspace{0.9em}
+  {\LARGE\sffamily\bfseries\color{accent} Lazy Tool Loading}\par\vspace{0.4em}
+  {\Large Offering an Agent a Tool Catalog Without Paying for Its Schemas}\par\vspace{0.8em}
+  {\color{accent}\rule{\linewidth}{0.4pt}}\par\vspace{0.5em}
+  {\large Final report \quad\textperiodcentered\quad NetIDs: \textbf{sw122}, \textbf{csp8}}
+\end{center}
+\vspace{0.5em}
 
 \section*{0. Explore and Evaluate the Benchmark (Task 0)}
 We ran the benchmark's reference harnesses (\texttt{claude}, \texttt{codex}, \texttt{hermes}, \texttt{pi} and \texttt{dsh}) on all \NumCases{} use cases of our \NumTasks{} tasks on each of \NumModels{} models, \texttt{deepseek/deepseek-v4.1-flash-1017} and \texttt{openai/gpt-oss-120b}:
-\begin{verbatim}
+\begin{command}\begin{verbatim}
 ./run.sh sweep 'tasks=[<our tasks>]' 'harnesses=[claude,codex,hermes,pi,dsh]' \
     'models=[<model>]' repeats=1
-\end{verbatim}
+\end{verbatim}\end{command}
 Each table has one row per model and harness: the mean over its runs of cached, input and output tokens and latency, and the runs right. Below it, every failed run with the verifier's reason or the harness's error. All the runs this report counts, these and the experiment's, \TotalRuns{} in all, cost \$\TotalCost{}.
 
 On \texttt{deepseek-v4.1-flash}, every reference harness succeeds on nearly every case, from \ds{Codex}{Accuracy}\% of runs right on \texttt{codex} to \ds{Dsh}{Accuracy}\% on \texttt{dsh}. Its failures are scattered single cases with one wrong line (a wrong amount, a share written without its dollar sign, a guess marked unplayed where it was invalid), plus one run that \texttt{codex} lost to an outage at the provider. One case fails on every harness in the same way: \texttt{binge-watch-planner} case 007, where a Friday party ends at 22:30 and the person watches until 2am. The free time after the party, and the rule that an episode ending after midnight counts for the next day, decide the answer, and every harness answers that nothing is watched on Friday. We checked the expected answer against the skill's rules by hand, and it is right: this is a hard case, not a faulty one. The harnesses differ far more in cost than in success: \texttt{claude} and \texttt{hermes} send the most input per run (\ds{Claude}{Input} and \ds{Hermes}{Input} tokens), while \texttt{pi} sends the least (\ds{Pi}{Input}). Latency is similar across harnesses, from \ds{Pi}{Seconds} to \ds{Codex}{Seconds} seconds per run.
@@ -107,11 +139,11 @@ Only the harness differs between the arms of a comparison: every variant builds 
 
 \section*{5. Baseline and Fair Comparisons}
 Our baseline is the benchmark's reference \texttt{pi} harness, which offers no extra tools: the pi coding agent (\url{https://github.com/earendil-works/pi}, \texttt{packages/coding-agent}), at the release the benchmark pins and runs through its runner (\url{https://github.com/RUSH-LAB/nanoagent}, \texttt{benchmark/pi-runner/}). Our variants build on the same release. Every comparison uses \texttt{deepseek/deepseek-v4.1-flash-1017} on its one pinned provider, with the same reasoning effort, output limit, sandbox and benchmark version, on the same \NumCases{} unmodified cases, each run \ExperimentRepeats{} times on every harness:
-\begin{verbatim}
+\begin{command}\begin{verbatim}
 ./run.sh sweep 'tasks=[<our tasks>]' repeats=3 \
     'harnesses=[pi,pi-eager-5,pi-lazy-5,pi-eager-10,pi-lazy-10,
                 pi-eager-20,pi-lazy-20,pi-eager-50,pi-lazy-50]'
-\end{verbatim}
+\end{verbatim}\end{command}
 Over all the tasks, the baseline \texttt{pi} gets \acc{Pi} of its runs right, with \inp{Pi} input tokens and \cost{Pi} per run. The table at the start of section~8 gives the same numbers for every variant. The fair comparison for our idea is eager against lazy at the same $N$, since those two arms offer exactly the same tools; \texttt{pi} shows what any catalog costs at all.
 
 \section*{6. Harness Modifications}
@@ -155,7 +187,7 @@ The rest of this section takes the tasks one at a time, reading each task's tabl
 \paragraph{\texttt{library-fines}.} Working out due dates and days overdue makes the model call \texttt{date\_math} often, in about two fifths of the variant runs. Eager loading's cost rises by \LibraryFinesEagerCostGrowth\%, while lazy loading's changes by \LibraryFinesLazyCostGrowth\%, a saving of \LibraryFinesLazySavingAtMaxN\% at the largest catalog, with runs right level across harnesses.
 
 Across the tasks, the figure below shows both effects at once: the share of runs right is level across harnesses within each task, while eager loading's input tokens grow with $N$ and lazy loading's do not.
-\begin{figure}[ht]
+\begin{figure}[H]
   \centering
   \includegraphics[width=\linewidth]{main_plot.pdf}
   \caption{Runs right and mean input tokens per run, by task, for \texttt{pi} (grey) and each variant, eager in oranges and lazy in blues, darker as $N$ grows, on \texttt{deepseek-v4.1-flash} (\texttt{make\_numbers.py}).}

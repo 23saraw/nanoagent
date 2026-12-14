@@ -175,23 +175,34 @@ def experiment(config: ReportConfig, grouped: dict[tuple[str, str, str], list[di
         s = stats([r for task in config.tasks for r in grouped[task, harness, model]])
         spread = repeat_means(config, grouped, harness, lambda r: r["efficiency"]["cost_usd"])
         rows.append(f"{tex(harness)} & {s['right']}/{s['runs']} & {s['input']:,.0f} & {s['cached']:,.0f} & {s['cost_per_run']:.4f} & {s['model_calls']:.1f} & {min(spread):.4f}--{max(spread):.4f} \\\\")
-    parts = ["\\begin{center}\\footnotesize", "\\begin{tabular}{lrrrrrr}\\toprule", header, *rows, "\\bottomrule\\end{tabular}\\end{center}"]
+    parts = ["\\begin{table}[H]\\centering\\footnotesize",
+             f"\\caption{{The experiment over all {len(config.tasks)} tasks on \\texttt{{{tex(short(model))}}}: runs right, and the mean per run over each harness's runs.}}",
+             "\\begin{tabular}{lrrrrrr}\\toprule", header, *rows, "\\bottomrule\\end{tabular}\\end{table}"]
+    tables = []
     for task in config.tasks:
         lines = []
         for harness in harnesses:
             s = stats(grouped[task, harness, model])
             lines.append(f"{tex(harness)} & {s['right']}/{s['runs']} & {s['input']:,.0f} & {s['cost_per_run']:.4f} & {s['model_calls']:.1f} \\\\")
-        parts += [f"\\paragraph{{{tex(task)}.}}", "\\begin{center}\\small", "\\begin{tabular}{lrrrr}\\toprule",
-                  "Harness & Right & Input (incl.\\ cached) & Cost/run (\\$) & Model calls \\\\\\midrule", *lines, "\\bottomrule\\end{tabular}\\end{center}"]
+        tables.append("\n".join(["\\begin{minipage}[t]{0.49\\linewidth}\\centering\\footnotesize\\setlength{\\tabcolsep}{4pt}",
+                                 f"\\caption{{\\texttt{{{tex(task)}}}.}}", "\\begin{tabular}{lrrrr}\\toprule",
+                                 "Harness & Right & Input & Cost/run (\\$) & Calls \\\\\\midrule", *lines, "\\bottomrule\\end{tabular}\\end{minipage}"]))
+    for i in range(0, len(tables), 2):
+        parts += ["\\begin{table}[H]", "\\hfill\n".join(tables[i:i + 2]), "\\end{table}"]
     ns = sorted({int(h.rsplit("-", 1)[1]) for h in config.experiment})
     macros = []
     for name, tasks in [("", config.tasks), *[(macro(task), [task]) for task in config.tasks]]:
         per_run = {h: stats([r for task in tasks for r in grouped[task, h, model]])["cost_per_run"] for h in config.experiment}
         growth = {mode: 100 * (per_run[f"pi-{mode}-{ns[-1]}"] / per_run[f"pi-{mode}-{ns[0]}"] - 1) for mode in ("eager", "lazy")}
         saving = 100 * (1 - per_run[f"pi-lazy-{ns[-1]}"] / per_run[f"pi-eager-{ns[-1]}"])
-        macros += [f"\\newcommand{{\\{name}EagerCostGrowth}}{{{growth['eager']:.0f}}}", f"\\newcommand{{\\{name}LazyCostGrowth}}{{{growth['lazy']:.0f}}}",
+        macros += [f"\\newcommand{{\\{name}EagerCostGrowth}}{{{signed(growth['eager'])}}}", f"\\newcommand{{\\{name}LazyCostGrowth}}{{{signed(growth['lazy'])}}}",
                    f"\\newcommand{{\\{name}LazySavingAtMaxN}}{{{saving:.0f}}}"]
     return "\n".join(parts) + "\n", "\n".join(macros) + "\n"
+
+
+def signed(percent: float) -> str:
+    """A whole percentage, a negative one with a minus sign rather than a hyphen."""
+    return f"{percent:.0f}".replace("-", "\\ensuremath{-}")
 
 
 def verifiers(config: ReportConfig) -> tuple[str, str]:
@@ -213,31 +224,42 @@ def verifiers(config: ReportConfig) -> tuple[str, str]:
                     raise SystemExit(f"{task} case {case.id}'s verifier fails the verifier check: {error}") from error
         checked += len(cases)
         rows.append(f"{tex(task)} & {len(cases)}/{len(cases)} \\\\")
-    table = "\n".join(["\\begin{center}\\small", "\\begin{tabular}{lc}\\toprule", "Task & Verifiers passing the check \\\\\\midrule", *rows,
-                       "\\bottomrule\\end{tabular}\\end{center}"]) + "\n"
+    table = "\n".join(["\\begin{table}[H]\\centering\\small", "\\caption{Use cases whose verifier passes the benchmark's verifier check, by task.}",
+                       "\\begin{tabular}{lc}\\toprule", "Task & Verifiers passing the check \\\\\\midrule", *rows, "\\bottomrule\\end{tabular}\\end{table}"]) + "\n"
     return table, f"\\newcommand{{\\VerifiersChecked}}{{{checked}}}\n"
 
 
 def task0(config: ReportConfig, grouped: dict[tuple[str, str, str], list[dict]]) -> str:
     """One table per task: a row per model and harness with the mean of each measurement over its runs and the runs right,
-    then every failed run with the verifier's reason or the harness's error."""
+    then every failed run with the verifier's reason or the harness's error, by model and harness, the runs that failed
+    for the same reason listed together."""
     parts = []
     for task in config.tasks:
         rows, failures = [], []
         for model in config.models:
-            for harness in config.harnesses:
+            if rows:
+                rows.append("\\midrule")
+            for i, harness in enumerate(config.harnesses):
                 made = grouped[task, harness, model]
                 s = stats(made)
-                rows.append(f"{tex(short(model))} & {tex(harness)} & {s['cached']:,.0f} & {s['input']:,.0f} & {s['output']:,.0f} & {s['right']}/{s['runs']} & {s['seconds']:.1f} \\\\")
-                failures += [f"{tex(short(model))}, {tex(harness)}, case {r['run']['case']}: {tex(why(r))}" for r in made if not right(r)]
+                rows.append(f"{tex(short(model)) if i == 0 else ''} & {tex(harness)} & {s['cached']:,.0f} & {s['input']:,.0f} & {s['output']:,.0f} & {s['right']}/{s['runs']} & {s['seconds']:.1f} \\\\")
+                by_reason: dict[str, Counter] = {}
+                for r in made:
+                    if not right(r):
+                        by_reason.setdefault(why(r), Counter())[r["run"]["case"]] += 1
+                if by_reason:
+                    failures.append(f"\\item \\textbf{{{tex(short(model))}, {tex(harness)}}}: " + "; ".join(
+                        ("case " if len(cases) == 1 else "cases ") + ", ".join(case + (f" ({n} runs)" if n > 1 else "") for case, n in sorted(cases.items()))
+                        + f": {tex(reason)}" for reason, cases in by_reason.items()))
         parts += [
-            f"\\paragraph{{{tex(task)}.}}",
-            "\\begin{center}\\small",
+            "\\begin{table}[H]\\centering\\small",
+            f"\\caption{{Task 0 on \\texttt{{{tex(task)}}}: the mean per run over each model and harness, and the runs right.}}",
             "\\begin{tabular}{llrrrcr}\\toprule",
             "Model & Harness & Cached & Input (incl.\\ cached) & Output & Right & Latency (s) \\\\\\midrule",
             *rows,
-            "\\bottomrule\\end{tabular}\\end{center}",
-            "\\noindent Failures: " + ("; ".join(failures) if failures else "none") + ".\n",
+            "\\bottomrule\\end{tabular}\\end{table}",
+            "{\\footnotesize\\noindent\\textbf{Failures on \\texttt{" + tex(task) + "}.}" + (" None.}\n" if not failures else
+             "\n\\begin{itemize}\\setlength{\\itemsep}{1pt}\\setlength{\\parskip}{0pt}\n" + "\n".join(failures) + "\n\\end{itemize}}\n"),
         ]
     return "\n".join(parts)
 
